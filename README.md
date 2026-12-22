@@ -1,142 +1,87 @@
-# 📚 DocuMind AI — Intelligent Multi-Document Research Assistant
+# 📑 DocuMind AI – Intelligent Multi-Document Research Assistant
 
-DocuMind AI is an AI-powered document research assistant that allows users to upload multiple PDF documents, ask natural-language questions, and receive context-aware answers grounded in the uploaded content.
-
-It combines Retrieval-Augmented Generation (RAG), OCR, semantic search, vector indexing, and Generative AI to make document analysis faster and more accessible.
+DocuMind AI is an AI-powered document intelligence application that allows users to upload multiple PDF documents, extract information, perform OCR, and receive accurate, context-aware answers using Retrieval-Augmented Generation (RAG).
 
 ## 🚀 Key Features
 
-- **Multi-PDF Upload:** Upload and manage multiple PDF documents.
-- **OCR Support:** Extract text from scanned PDFs using Tesseract OCR.
-- **Intelligent Document Search:** Retrieve relevant information using semantic similarity.
-- **AI-Powered Question Answering:** Generate answers using Google Gemini.
-- **Source-Based Responses:** Display document names and page references.
-- **Full Document Analysis:** Analyze extracted pages in batches instead of relying only on top-k retrieval.
-- **Cross-Document Reasoning:** Compare information across uploaded documents.
-- **Chat History:** Review previous questions and answers.
-- **Document Management:** Remove documents and update the searchable index.
+- Multi-PDF document upload and processing.
+- PDF text extraction and OCR support.
+- Intelligent question answering using RAG.
+- Semantic search with vector embeddings.
+- Source-grounded answers with document references.
+- Full document analysis with batch processing.
+- Multi-document research and summarization.
+- Chat history management.
+- Streamlit-based interactive interface.
 
-## 🧠 Technology Stack
+## 🛠️ Technology Stack
 
-| Component | Technology |
-|---|---|
-| Programming Language | Python |
-| Frontend | Streamlit |
-| LLM | Google Gemini |
-| Embeddings | Sentence Transformers |
-| Vector Database | FAISS |
-| PDF Processing | PyMuPDF |
-| OCR | Tesseract OCR |
-| Environment Management | Python venv |
-| Configuration | python-dotenv |
+- Python
+- Streamlit
+- Google Gemini API
+- LangChain
+- Vector Database
+- FAISS
+- PyPDF
+- Tesseract OCR
 
-## ⚙️ System Architecture
+## 🏗️ Project Architecture
 
-1. Upload PDF documents.
-2. Extract text using PyMuPDF.
-3. Apply OCR using Tesseract when required.
-4. Split extracted text into manageable chunks.
-5. Generate semantic embeddings using Sentence Transformers.
-6. Store and search vectors using FAISS.
-7. Retrieve relevant document passages.
-8. Send retrieved context to Google Gemini.
-9. Generate answers with document and page references.
+1. Document Upload
+2. PDF Text Extraction
+3. OCR Processing
+4. Text Chunking
+5. Embedding Generation
+6. Vector Database Storage
+7. Semantic Retrieval
+8. Gemini-Powered Answer Generation
+9. Source-Based Responses
 
-## 📂 Project Structure
+## 📸 Application Screenshots
 
-```text
-DocuMind_AI/
-├── data/
-│   └── sample_pdfs/
-├── src/
-│   ├── __init__.py
-│   ├── pdf_processor.py
-│   ├── text_chunker.py
-│   ├── embeddings.py
-│   ├── rag_pipeline.py
-│   └── document_analyzer.py
-├── screenshots/
-├── app.py
-├── requirements.txt
-├── .env.example
-├── .gitignore
-└── README.md
-```
+### Document Question Answering
+![Document Q&A](screenshots/Screenshot%202026-12-22%20183627.png)
 
-## 💻 Installation and Setup
+### Full Document Analysis
+![Full Document Analysis](screenshots/Screenshot%202026-12-22%20184123.png)
 
-### 1. Clone the repository
+### Application Interface
+![DocuMind AI Interface](screenshots/Screenshot%202026-12-22%20184210.png)
+
+## ⚙️ Installation
 
 ```bash
 git clone https://github.com/katravathsindhu7-byte/DocuMind_AI.git
 cd DocuMind_AI
-```
 
-### 2. Create a virtual environment
-
-```bash
 python -m venv venv
+venv\Scripts\activate
+
+pip install -r requirements.txt
 ```
 
-### 3. Activate the environment
-
-Windows PowerShell:
-
-```powershell
-.\venv\Scripts\Activate.ps1
-```
-
-### 4. Install dependencies
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-### 5. Configure the Gemini API key
-
-Create a `.env` file in the project root:
+Create a `.env` file and configure your Gemini API key.
 
 ```env
-GEMINI_API_KEY=your_gemini_api_key
+GOOGLE_API_KEY=your_api_key_here
 ```
 
-Never upload your actual API key or `.env` file to GitHub.
-
-### 6. Run the application
+## ▶️ Run the Application
 
 ```bash
-python -m streamlit run app.py
+streamlit run app.py
 ```
 
-Open the local Streamlit URL shown in your terminal.
+## 🎯 Project Objective
 
-**Additional requirement:** Install Tesseract OCR separately and configure its executable path if it is not detected automatically.
-
-## 🧪 Tested Capabilities
-
-- Resume information extraction.
-- Academic document analysis.
-- OCR handling for scanned acknowledgements.
-- Multi-document academic information comparison.
-- Source and page reference identification.
-- Handling of missing, unreadable and conflicting information.
-
-## 🔮 Future Enhancements
-
-- Cloud deployment.
-- Support for additional document formats.
-- Improved OCR accuracy and multilingual document processing.
-- User authentication and persistent document storage.
-- Automated evaluation of answer accuracy and retrieval quality.
+To build an intelligent document research assistant that reduces manual document reading and enables users to retrieve, analyze, and understand information from multiple documents efficiently.
 
 ## 👩‍💻 Developer
 
-**Katravath Sindhu**  
-B.Tech — Computer and Data Science Engineering  
-VNR Vignana Jyothi Institute of Engineering and Technology
+**K. Sindhu**
+
+B.Tech – Computer and Data Science Engineering
+
+VNR VJIET, Hyderabad
 
 GitHub: [katravathsindhu7-byte](https://github.com/katravathsindhu7-byte)
-
----
-
-*Built as an AI-powered document intelligence project using Python, RAG, OCR, FAISS and Google Gemini.*
