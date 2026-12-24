@@ -1,109 +1,113 @@
 
-from sentence_transformers import SentenceTransformer
 import faiss
+import numpy as np
+from functools import lru_cache
+from sentence_transformers import SentenceTransformer
 
 
-# LOAD EMBEDDING MODEL
-model = SentenceTransformer(
-    "sentence-transformers/all-MiniLM-L6-v2"
-)
+MODEL_NAME = "all-MiniLM-L6-v2"
+MIN_SIMILARITY = 0.25
 
 
-# CREATE VECTOR DATABASE
+@lru_cache(maxsize=1)
+def get_embedding_model():
+    return SentenceTransformer(MODEL_NAME)
+
+
 def create_vector_store(chunks):
-
     if not chunks:
-        raise ValueError("No text chunks available.")
+        raise ValueError("No text chunks available for indexing.")
 
-    texts = [chunk["text"] for chunk in chunks]
+    model = get_embedding_model()
+
+    texts = [
+        str(chunk.get("text", "")).strip()
+        for chunk in chunks
+    ]
+
+    valid = [
+        (text, chunk)
+        for text, chunk in zip(texts, chunks)
+        if text
+    ]
+
+    if not valid:
+        raise ValueError("No readable text found in chunks.")
+
+    clean_texts = [item[0] for item in valid]
+    clean_chunks = [item[1] for item in valid]
 
     embeddings = model.encode(
-        texts,
+        clean_texts,
         convert_to_numpy=True,
-        normalize_embeddings=True
-    ).astype("float32")
+        normalize_embeddings=True,
+        show_progress_bar=False
+    )
+
+    embeddings = np.asarray(embeddings, dtype="float32")
 
     index = faiss.IndexFlatIP(embeddings.shape[1])
     index.add(embeddings)
 
-    return index, chunks
+    return index, clean_chunks
 
 
-# SEARCH RELEVANT CHUNKS
-def search_chunks(query, index, chunks, top_k=16):
+def search_chunks(query, index, chunks, top_k=8):
+    if not query or not query.strip():
+        return []
 
     if index is None or not chunks:
         return []
+
+    model = get_embedding_model()
 
     query_embedding = model.encode(
         [query],
         convert_to_numpy=True,
         normalize_embeddings=True
-    ).astype("float32")
+    )
+
+    query_embedding = np.asarray(
+        query_embedding,
+        dtype="float32"
+    )
+
+    search_count = min(max(top_k * 3, 12), len(chunks))
 
     scores, indices = index.search(
         query_embedding,
-        len(chunks)
+        search_count
     )
 
-    candidates = []
+    results = []
+    page_counts = {}
 
     for score, idx in zip(scores[0], indices[0]):
-
-        if idx == -1:
+        if idx < 0 or idx >= len(chunks):
             continue
 
-        result = dict(chunks[idx])
-        result["similarity_score"] = float(score)
-        candidates.append(result)
+        similarity = float(score)
 
-    query_lower = query.lower()
+        if similarity < MIN_SIMILARITY:
+            continue
 
-    comparison_terms = [
-        "compare", "comparison", "across documents",
-        "between documents", "all documents",
-        "each document"
-    ]
+        chunk = dict(chunks[idx])
 
-    comprehensive_terms = [
-        "all", "every", "complete", "entire",
-        "list all", "summarize all"
-    ]
+        document = chunk.get("document", "Uploaded PDF")
+        page = chunk.get("page", "Unknown")
 
-    is_comparison = any(
-        term in query_lower for term in comparison_terms
-    )
+        page_key = (document, page)
 
-    is_comprehensive = any(
-        term in query_lower for term in comprehensive_terms
-    )
+        # Allow at most two chunks from the same page.
+        if page_counts.get(page_key, 0) >= 2:
+            continue
 
-    # DOCUMENT-WIDE RETRIEVAL FOR COMPREHENSIVE QUESTIONS
-    if is_comprehensive or is_comparison:
+        page_counts[page_key] = page_counts.get(page_key, 0) + 1
 
-        per_document = {}
+        chunk["similarity_score"] = round(similarity, 4)
+        results.append(chunk)
 
-        for candidate in candidates:
+        if len(results) >= top_k:
+            break
 
-            document = candidate.get(
-                "document", "Uploaded PDF"
-            )
-
-            per_document.setdefault(document, []).append(candidate)
-
-        selected = []
-        max_per_document = 5 if is_comprehensive else 3
-
-        for rank in range(max_per_document):
-
-            for document_chunks in per_document.values():
-
-                if rank < len(document_chunks):
-                    selected.append(document_chunks[rank])
-
-                if len(selected) >= top_k:
-                    return selected
-
-        return selected
-
-    return candidates[:top_k]
+    return results

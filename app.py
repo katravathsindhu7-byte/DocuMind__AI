@@ -1,81 +1,268 @@
 
 import os
 import sys
+import sqlite3
+import hashlib
+import hmac
+import secrets
 from datetime import datetime
 
 import streamlit as st
+from dotenv import load_dotenv
+
+# =========================================================
+# CONFIGURATION
+# =========================================================
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
+load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 from src.pdf_processor import extract_text_from_pdf
 from src.text_chunker import create_chunks
 from src.embeddings import create_vector_store, search_chunks
 from src.rag_pipeline import generate_answer
 from src.document_analyzer import analyze_document
-
-
-# --------------------------------------------------
-# PAGE CONFIGURATION
-# --------------------------------------------------
+from src.document_intelligence import classify_document, compare_documents
+from src.advanced_extraction import (
+    extract_information,
+    export_extraction_to_excel,
+)
 
 st.set_page_config(
     page_title="DocuMind AI",
     page_icon="📚",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-
-# --------------------------------------------------
+# =========================================================
 # CUSTOM CSS
-# --------------------------------------------------
+# =========================================================
 
 st.markdown("""
 <style>
-.main {
-    background-color: #f8fafc;
-}
+.stApp { background: #f6f8ff; }
+.block-container { padding-top: 1.4rem; padding-bottom: 2rem; }
 
-.block-container {
-    padding-top: 2rem;
-    padding-bottom: 2rem;
+section[data-testid="stSidebar"] {
+    background: linear-gradient(180deg,#e8edff 0%,#f5edff 55%,#e8f7ff 100%);
 }
 
 .hero {
-    padding: 25px;
-    border-radius: 15px;
-    background: linear-gradient(120deg, #172554, #2563eb);
+    padding: 26px;
+    border-radius: 18px;
+    background: linear-gradient(120deg,#172554,#4f46e5,#7c3aed);
     color: white;
-    margin-bottom: 25px;
+    margin-bottom: 22px;
+}
+.hero h1 { color: white !important; font-size: 2.2rem; }
+.hero p { color: #e0e7ff; font-size: 1.05rem; margin-bottom: 0; }
+
+h1 { color: #3730a3; }
+h2 { color: #5b21b6; }
+h3 { color: #0f766e; }
+
+div[role="radiogroup"] > label {
+    padding: 10px 12px;
+    border-radius: 11px;
+    margin: 5px 0;
+    border: 1px solid #dbe3f5;
+    background: white;
+    color: #202943 !important;
+    font-weight: 650;
 }
 
-.hero h1 {
+div[role="radiogroup"] > label:nth-child(1) { border-left: 5px solid #6366f1; }
+div[role="radiogroup"] > label:nth-child(2) { border-left: 5px solid #0ea5e9; }
+div[role="radiogroup"] > label:nth-child(3) { border-left: 5px solid #10b981; }
+div[role="radiogroup"] > label:nth-child(4) { border-left: 5px solid #f59e0b; }
+div[role="radiogroup"] > label:nth-child(5) { border-left: 5px solid #8b5cf6; }
+div[role="radiogroup"] > label:nth-child(6) { border-left: 5px solid #ec4899; }
+div[role="radiogroup"] > label:nth-child(7) { border-left: 5px solid #14b8a6; }
+div[role="radiogroup"] > label:nth-child(8) { border-left: 5px solid #64748b; }
+
+div[role="radiogroup"] > label:hover { background: #e0e7ff; }
+
+.stButton > button {
+    border-radius: 10px;
+    font-weight: 650;
+    border: 0;
+    background: linear-gradient(90deg,#4f46e5,#7c3aed);
     color: white;
-    font-size: 34px;
+}
+.stButton > button:hover { color: white; filter: brightness(.95); }
+
+div[data-testid="stMetric"] {
+    background: white;
+    padding: 14px;
+    border-radius: 13px;
+    border: 1px solid #e5e7eb;
 }
 
-.hero p {
-    color: #dbeafe;
-    font-size: 16px;
-}
-
-.source-card {
-    background: #f1f5f9;
-    border-left: 4px solid #2563eb;
-    padding: 12px;
-    border-radius: 8px;
-    margin-bottom: 10px;
-}
+div[data-testid="stAlert"] { border-radius: 12px; }
 </style>
 """, unsafe_allow_html=True)
 
 
-# --------------------------------------------------
+# =========================================================
+# DATABASE
+# =========================================================
+
+AUTH_DB = os.path.join(BASE_DIR, "documind_users.db")
+
+
+def db_connection():
+    return sqlite3.connect(AUTH_DB, check_same_thread=False)
+
+
+def init_database():
+    with db_connection() as con:
+        cur = con.cursor()
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS user_comparison_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                documents TEXT NOT NULL,
+                report TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            )
+        """)
+
+        con.commit()
+
+
+def hash_password(password, salt_hex=None):
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        310000
+    )
+
+    return digest.hex(), salt.hex()
+
+
+def register_user(username, email, password):
+    username = username.strip()
+    email = email.strip().lower()
+
+    if len(username) < 3:
+        return False, "Username must contain at least 3 characters."
+
+    if "@" not in email or "." not in email.split("@")[-1]:
+        return False, "Enter a valid email address."
+
+    if len(password) < 8:
+        return False, "Password must contain at least 8 characters."
+
+    password_hash, salt = hash_password(password)
+
+    try:
+        with db_connection() as con:
+            con.execute(
+                """
+                INSERT INTO users
+                (username,email,password_hash,salt,created_at)
+                VALUES(?,?,?,?,?)
+                """,
+                (
+                    username,
+                    email,
+                    password_hash,
+                    salt,
+                    datetime.now().isoformat(timespec="seconds"),
+                ),
+            )
+            con.commit()
+
+        return True, "Account created. You can now log in."
+
+    except sqlite3.IntegrityError:
+        return False, "That username or email is already registered."
+
+
+def authenticate_user(identifier, password):
+    with db_connection() as con:
+        row = con.execute(
+            """
+            SELECT id, username, email, password_hash, salt
+            FROM users
+            WHERE username=? OR email=?
+            """,
+            (identifier.strip(), identifier.strip().lower()),
+        ).fetchone()
+
+    if not row:
+        return None
+
+    calculated, _ = hash_password(password, row[4])
+
+    if hmac.compare_digest(calculated, row[3]):
+        return {
+            "id": row[0],
+            "username": row[1],
+            "email": row[2],
+        }
+
+    return None
+
+
+def save_user_report(user_id, documents, report):
+    with db_connection() as con:
+        con.execute(
+            """
+            INSERT INTO user_comparison_history
+            (user_id,documents,report,created_at)
+            VALUES(?,?,?,?)
+            """,
+            (
+                user_id,
+                " | ".join(documents),
+                report,
+                datetime.now().strftime("%d-%m-%Y %I:%M %p"),
+            ),
+        )
+        con.commit()
+
+
+def load_user_reports(user_id):
+    with db_connection() as con:
+        return con.execute(
+            """
+            SELECT id,documents,report,created_at
+            FROM user_comparison_history
+            WHERE user_id=?
+            ORDER BY id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+
+
+init_database()
+
+
+# =========================================================
 # SESSION STATE
-# --------------------------------------------------
+# =========================================================
 
 DEFAULTS = {
+    "user": None,
     "documents": {},
     "chunks": [],
     "index": None,
@@ -83,7 +270,20 @@ DEFAULTS = {
     "processed": False,
     "last_processed": None,
     "full_analysis_results": {},
-    "analysis_errors": {}
+    "classification_result": None,
+    "classification_name": None,
+    "comparison_result": None,
+   "ats_analysis_result": None,
+"ats_analysis_name": None,
+"ats_analysis_jd": None,
+"ats_analysis_file_hash": None,
+"multi_document_report": None,
+
+    # Sequential Q&A state
+    "seq_current": 0,
+    "seq_answers": {},
+    "seq_sources": {},
+    "seq_completed": False,
 }
 
 for key, value in DEFAULTS.items():
@@ -91,949 +291,1386 @@ for key, value in DEFAULTS.items():
         st.session_state[key] = value
 
 
-# --------------------------------------------------
-# HELPER FUNCTIONS
-# --------------------------------------------------
-
-def rebuild_vector_store():
-
-    all_chunks = []
-
-    for document_name, document_data in (
-        st.session_state.documents.items()
-    ):
-
-        for chunk in document_data["chunks"]:
-
-            new_chunk = dict(chunk)
-            new_chunk["document"] = document_name
-            all_chunks.append(new_chunk)
-
-    if not all_chunks:
-        st.session_state.chunks = []
-        st.session_state.index = None
-        st.session_state.processed = False
-        return
-
-    index, chunks = create_vector_store(all_chunks)
-
-    st.session_state.index = index
-    st.session_state.chunks = chunks
-    st.session_state.processed = True
-    st.session_state.last_processed = datetime.now()
-
-
-def process_uploaded_pdfs(uploaded_files):
-
-    if not uploaded_files:
-        st.warning("Please upload at least one PDF.")
-        return
-
-    progress = st.progress(0)
-    status = st.empty()
-
-    new_documents = 0
-    failed_documents = 0
-
-    for number, uploaded_file in enumerate(uploaded_files):
-
-        filename = uploaded_file.name
-
-        try:
-
-            if filename in st.session_state.documents:
-
-                status.info(
-                    f"{filename} is already processed. Skipping."
-                )
-
-                progress.progress(
-                    (number + 1) / len(uploaded_files)
-                )
-                continue
-
-            status.info(
-                f"Extracting text from {filename}..."
-            )
-
-            # OCR-enabled processor returns two values
-            pages, extraction_status = extract_text_from_pdf(
-                uploaded_file
-            )
-
-            if not pages:
-
-                failed_documents += 1
-
-                st.error(
-                    f"No readable text could be extracted from "
-                    f"{filename}. Check whether OCR is installed "
-                    f"and whether the PDF pages are readable."
-                )
-
-                progress.progress(
-                    (number + 1) / len(uploaded_files)
-                )
-                continue
-
-            # Create chunks from extracted pages
-            chunks = create_chunks(pages)
-
-            if not chunks:
-
-                failed_documents += 1
-
-                st.warning(
-                    f"No text chunks could be created for {filename}."
-                )
-
-                progress.progress(
-                    (number + 1) / len(uploaded_files)
-                )
-                continue
-
-            # Save document and OCR information
-            st.session_state.documents[filename] = {
-
-                "pages": len(pages),
-
-                "page_data": pages,
-
-                "chunks": chunks,
-
-                "extraction_status": extraction_status,
-
-                "uploaded_at": datetime.now().strftime(
-                    "%d %b %Y, %I:%M %p"
-                )
-            }
-
-            new_documents += 1
-
-            # Show extraction information
-            ocr_pages = extraction_status.get(
-                "ocr_pages", []
-            )
-
-            failed_pages = extraction_status.get(
-                "failed_pages", []
-            )
-
-            if ocr_pages:
-
-                st.success(
-                    f"✅ {filename}: OCR successfully extracted "
-                    f"text from {len(ocr_pages)} page(s): "
-                    f"{ocr_pages}"
-                )
-
-            else:
-
-                st.success(
-                    f"✅ {filename}: Normal PDF text extraction "
-                    f"completed."
-                )
-
-            if failed_pages:
-
-                st.warning(
-                    f"⚠️ {filename}: Could not extract text "
-                    f"from page(s): {failed_pages}. "
-                    f"These pages were excluded."
-                )
-
-            progress.progress(
-                (number + 1) / len(uploaded_files)
-            )
-
-        except Exception as error:
-
-            failed_documents += 1
-
-            st.error(
-                f"Error processing {filename}: {error}"
-            )
-
-            progress.progress(
-                (number + 1) / len(uploaded_files)
-            )
-
-    # Rebuild vector database after processing
-    try:
-
-        rebuild_vector_store()
-
-        status.success(
-            f"Processing completed! "
-            f"{new_documents} new document(s) added. "
-            f"{failed_documents} document(s) failed."
-        )
-
-    except Exception as error:
-
-        status.error(
-            f"Vector database creation failed: {error}"
-        )
-
-
-def remove_document(document_name):
-
-    if document_name in st.session_state.documents:
-
-        del st.session_state.documents[document_name]
-
-        st.session_state.full_analysis_results.pop(
-            document_name, None
-        )
-
-        st.session_state.analysis_errors.pop(
-            document_name, None
-        )
-
-        rebuild_vector_store()
-
-        st.session_state.chat_history = []
-
-
-def clear_all_documents():
-
-    st.session_state.documents = {}
-    st.session_state.chunks = []
-    st.session_state.index = None
-    st.session_state.processed = False
-    st.session_state.chat_history = []
-    st.session_state.last_processed = None
-    st.session_state.full_analysis_results = {}
-    st.session_state.analysis_errors = {}
-
-
-def retrieve_sources(results):
-
-    unique_sources = {}
-
-    for result in results:
-
-        key = (
-            result.get("document", "Uploaded PDF"),
-            result.get("page", "Unknown")
-        )
-
-        if key not in unique_sources:
-
-            unique_sources[key] = {
-                "document": key[0],
-                "page": key[1],
-                "text": result.get("text", ""),
-                "similarity": result.get(
-                    "similarity_score", 0
-                )
-            }
-
-    return list(unique_sources.values())
-
-
-def answer_question(question):
-
-    if not st.session_state.processed:
-
-        return (
-            "Please upload and process your PDF documents first.",
-            []
-        )
-
-    results = search_chunks(
-        question,
-        st.session_state.index,
-        st.session_state.chunks,
-        top_k=16
-    )
-
-    if not results:
-
-        return (
-            "No relevant information was found.",
-            []
-        )
-
-    answer = generate_answer(question, results)
-
-    sources = retrieve_sources(results)
-
-    return answer, sources
-
-
-# --------------------------------------------------
-# SIDEBAR NAVIGATION
-# --------------------------------------------------
-
-with st.sidebar:
-
-    st.markdown("# 📚 DocuMind AI")
-
-    st.caption(
-        "Intelligent Document Research Assistant"
-    )
-
-    st.divider()
-
-    page = st.radio(
-        "Navigation",
-        [
-            "🏠 Dashboard",
-            "📁 Documents",
-            "💬 AI Assistant",
-            "📑 Full Document Analysis",
-            "🕘 Chat History",
-            "ℹ️ About Project"
-        ]
-    )
-
-    st.divider()
-
-    st.markdown("### 📊 Workspace Status")
-
-    st.metric(
-        "Documents",
-        len(st.session_state.documents)
-    )
-
-    st.metric(
-        "Text Chunks",
-        len(st.session_state.chunks)
-    )
-
-    st.metric(
-        "Questions Asked",
-        len(st.session_state.chat_history)
-    )
-
-    if st.session_state.last_processed:
-
-        st.caption(
-            "Last processed: "
-            + st.session_state.last_processed.strftime(
-                "%d %b %Y, %I:%M %p"
-            )
-        )
-
-
-# --------------------------------------------------
-# DASHBOARD
-# --------------------------------------------------
-
-if page == "🏠 Dashboard":
+# =========================================================
+# LOGIN / REGISTRATION
+# =========================================================
+
+if not st.session_state.user:
 
     st.markdown("""
     <div class="hero">
-        <h1>📚 DocuMind AI</h1>
-        <p>
-        Your intelligent multi-document research assistant.
-        Upload PDFs, explore information and get grounded AI answers.
-        </p>
+      <h1>📚 DocuMind AI</h1>
+      <p>Your intelligent multi-document research assistant</p>
     </div>
     """, unsafe_allow_html=True)
 
+    login_tab, register_tab = st.tabs([
+        "🔐 Login",
+        "✨ Create Account"
+    ])
+
+    with login_tab:
+        st.subheader("Welcome back")
+
+        with st.form("login_form"):
+            identifier = st.text_input("Username or email")
+            login_password = st.text_input("Password", type="password")
+
+            login_submit = st.form_submit_button(
+                "Login",
+                use_container_width=True
+            )
+
+        if login_submit:
+            user = authenticate_user(identifier, login_password)
+
+            if user:
+                st.session_state.user = user
+                st.rerun()
+            else:
+                st.error("Incorrect username/email or password.")
+
+    with register_tab:
+        st.subheader("Create your DocuMind account")
+
+        with st.form("register_form"):
+            new_username = st.text_input("Choose a username")
+            new_email = st.text_input("Email address")
+            new_password = st.text_input(
+                "Create password (minimum 8 characters)",
+                type="password"
+            )
+            confirm_password = st.text_input(
+                "Confirm password",
+                type="password"
+            )
+
+            register_submit = st.form_submit_button(
+                "Create Account",
+                use_container_width=True
+            )
+
+        if register_submit:
+            if new_password != confirm_password:
+                st.error("Passwords do not match.")
+            else:
+                ok, message = register_user(
+                    new_username,
+                    new_email,
+                    new_password
+                )
+                (st.success if ok else st.error)(message)
+
+    st.info("Create an account first, then log in to access your private workspace.")
+    st.stop()
+
+
+# =========================================================
+# SIDEBAR NAVIGATION
+# =========================================================
+
+user = st.session_state.user
+
+st.sidebar.markdown("## 📚 DocuMind AI")
+st.sidebar.caption("Intelligent Document Research Assistant")
+st.sidebar.divider()
+st.sidebar.success(f"Welcome, {user['username']}!")
+
+pages = [
+    "🏠 Dashboard",
+    "📄 Documents",
+    "💬 AI Assistant",
+    "🧠 Document Intelligence",
+    "📑 Full Document Analysis",
+    "🔍 Information Extraction",
+    "📊 Resume ATS Analyzer",
+    "📚 Multi-Document Comparison",
+    "🕘 Saved Report History",
+    "💬 Chat History",
+    "ℹ️ About Project",
+]
+
+page = st.sidebar.radio(
+    "NAVIGATION",
+    pages,
+    label_visibility="collapsed"
+)
+
+if st.sidebar.button("🚪 Logout", use_container_width=True):
+    for key in list(st.session_state.keys()):
+        del st.session_state[key]
+    st.rerun()
+
+st.sidebar.divider()
+st.sidebar.caption("Powered by AI • DocuMind AI")
+
+
+# =========================================================
+# COMMON HEADER
+# =========================================================
+
+st.markdown("""
+<div class="hero">
+    <h1>📚 DocuMind AI</h1>
+    <p>Your intelligent multi-document research assistant.</p>
+</div>
+""", unsafe_allow_html=True)
+
+
+# =========================================================
+# DASHBOARD
+# =========================================================
+
+if page == "🏠 Dashboard":
+
     st.subheader("📊 Dashboard Overview")
 
-    col1, col2, col3 = st.columns(3)
+    total_docs = len(st.session_state.documents)
+    total_chunks = len(st.session_state.chunks)
+    total_questions = len(st.session_state.chat_history)
 
-    col1.metric(
-        "Documents Uploaded",
-        len(st.session_state.documents)
-    )
+    c1, c2, c3 = st.columns(3)
 
-    col2.metric(
-        "Text Chunks",
-        len(st.session_state.chunks)
-    )
-
-    col3.metric(
-        "Questions Asked",
-        len(st.session_state.chat_history)
-    )
+    c1.metric("📄 Documents Uploaded", total_docs)
+    c2.metric("🧩 Text Chunks", total_chunks)
+    c3.metric("💬 Questions Asked", total_questions)
 
     st.divider()
+    st.subheader("🚀 Explore DocuMind AI")
 
-    st.subheader("📤 Upload Your Documents")
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.info("""
+        **📄 Document Management**
+
+        Upload multiple PDF files and manage your documents.
+        """)
+
+        st.success("""
+        **💬 AI Assistant**
+
+        Ask questions one at a time and receive document-grounded answers.
+        """)
+
+        st.warning("""
+        **🧠 Document Intelligence**
+
+        Automatically classify and compare documents.
+        """)
+
+    with col2:
+        st.info("""
+        **📑 Full Document Analysis**
+
+        Generate detailed AI summaries of complete documents.
+        """)
+
+        st.success("""
+        **🔍 Information Extraction**
+
+        Extract structured information from uploaded PDFs.
+        """)
+
+        st.warning("""
+        **📊 Resume ATS Analyzer**
+
+        Compare your resume with a job description.
+        """)
+
+    st.divider()
+    st.subheader("📌 Workspace Status")
+
+    if total_docs == 0:
+        st.warning("No documents uploaded yet. Go to Documents to get started.")
+    else:
+        st.success(f"{total_docs} document(s) are ready for analysis.")
+
+        for name in st.session_state.documents:
+            st.write(f"📄 {name}")
+
+
+# =========================================================
+# DOCUMENT UPLOAD AND MANAGEMENT
+# =========================================================
+
+elif page == "📄 Documents":
+
+    st.subheader("📄 Document Management")
+    st.write("Upload your PDF documents to begin your research.")
 
     uploaded_files = st.file_uploader(
-        "Upload one or multiple PDF files",
+        "Choose PDF files",
         type=["pdf"],
         accept_multiple_files=True,
-        help="Upload multiple PDFs for cross-document analysis."
+        key="pdf_uploader"
     )
 
-    if st.button(
-        "🚀 Process Documents",
-        type="primary",
-        use_container_width=True
-    ):
+    if st.button("⚙️ Process Documents", use_container_width=True):
 
-        process_uploaded_pdfs(uploaded_files)
+        if not uploaded_files:
+            st.warning("Please upload at least one PDF.")
+
+        else:
+            new_documents = {}
+            all_chunks = []
+
+            progress = st.progress(0)
+            status = st.empty()
+
+            for i, uploaded_file in enumerate(uploaded_files):
+
+                try:
+                    status.info(f"Processing {uploaded_file.name}...")
+
+                    pages, extraction_status = extract_text_from_pdf(
+                        uploaded_file
+                    )
+
+                    if not pages:
+                        st.warning(
+                            f"No readable text found in {uploaded_file.name}."
+                        )
+                        continue
+
+                    chunks = create_chunks(pages)
+
+                    if not chunks:
+                        st.warning(
+                            f"No text chunks created for {uploaded_file.name}."
+                        )
+                        continue
+
+                    new_documents[uploaded_file.name] = {
+                        "pages": pages,
+                        "chunks": chunks,
+                        "status": extraction_status,
+                    }
+
+                    all_chunks.extend(chunks)
+                    progress.progress((i + 1) / len(uploaded_files))
+
+                except Exception as e:
+                    st.error(f"Error processing {uploaded_file.name}: {e}")
+
+            if all_chunks:
+
+                try:
+                    status.info("Creating document search index...")
+
+                    index, indexed_chunks = create_vector_store(all_chunks)
+
+                    st.session_state.documents = new_documents
+                    st.session_state.chunks = indexed_chunks
+                    st.session_state.index = index
+                    st.session_state.processed = True
+                    st.session_state.last_processed = datetime.now()
+
+                    # Reset sequential Q&A after new document processing
+                    st.session_state.seq_current = 0
+                    st.session_state.seq_answers = {}
+                    st.session_state.seq_sources = {}
+                    st.session_state.seq_completed = False
+
+                    status.success("Documents processed successfully!")
+
+                    st.success(
+                        f"Successfully processed {len(new_documents)} PDF document(s)."
+                    )
+
+                    st.balloons()
+
+                except Exception as e:
+                    status.empty()
+                    st.error(f"Index creation failed: {e}")
+
+            else:
+                status.empty()
+                st.error("No documents could be processed.")
 
     st.divider()
+    st.subheader("📚 Uploaded Documents")
 
-    if st.session_state.processed:
+    if st.session_state.documents:
 
-        st.success(
-            f"Ready to answer questions from "
-            f"{len(st.session_state.documents)} document(s)."
-        )
-
-        st.markdown("### 💡 Try asking")
-
-        suggestions = [
-            "Summarize my uploaded documents.",
-            "What are the important facts in my documents?",
-            "Compare information across my documents.",
-            "Identify important numbers and dates.",
-            "What information is missing from my documents?"
-        ]
-
-        for suggestion in suggestions:
-
-            st.markdown(f"- {suggestion}")
-
-    else:
-
-        st.info(
-            "Upload your PDF documents and click Process Documents."
-        )
-
-
-# --------------------------------------------------
-# DOCUMENT MANAGEMENT
-# --------------------------------------------------
-
-elif page == "📁 Documents":
-
-    st.title("📁 Document Management")
-
-    st.write(
-        "View, manage and remove your uploaded PDF documents."
-    )
-
-    if not st.session_state.documents:
-
-        st.info("No documents uploaded yet.")
-
-    else:
-
-        for name, data in list(
-            st.session_state.documents.items()
-        ):
+        for name, data in list(st.session_state.documents.items()):
 
             with st.expander(f"📄 {name}"):
 
-                col1, col2, col3 = st.columns(3)
+                st.write(f"**Pages:** {len(data['pages'])}")
+                st.write(f"**Text chunks:** {len(data['chunks'])}")
+                st.write(f"**Status:** {data['status']}")
 
-                col1.metric(
-                    "Pages",
-                    data["pages"]
-                )
+                if st.button(f"🗑️ Remove {name}", key=f"remove_{name}"):
 
-                col2.metric(
-                    "Chunks",
-                    len(data["chunks"])
-                )
+                    del st.session_state.documents[name]
 
-                col3.metric(
-                    "Status",
-                    "Processed"
-                )
+                    remaining_chunks = []
 
-                st.caption(
-                    f"Uploaded: {data['uploaded_at']}"
-                )
+                    for document in st.session_state.documents.values():
+                        remaining_chunks.extend(document["chunks"])
 
-                extraction = data.get(
-                    "extraction_status", {}
-                )
+                    st.session_state.chunks = remaining_chunks
 
-                ocr_pages = extraction.get(
-                    "ocr_pages", []
-                )
+                    if remaining_chunks:
+                        try:
+                            index, indexed_chunks = create_vector_store(
+                                remaining_chunks
+                            )
+                            st.session_state.index = index
+                            st.session_state.chunks = indexed_chunks
+                            st.session_state.processed = True
+                        except Exception as e:
+                            st.error(f"Could not rebuild search index: {e}")
+                            st.session_state.index = None
+                            st.session_state.processed = False
+                    else:
+                        st.session_state.index = None
+                        st.session_state.processed = False
 
-                failed_pages = extraction.get(
-                    "failed_pages", []
-                )
-
-                if ocr_pages:
-
-                    st.success(
-                        f"OCR used on page(s): {ocr_pages}"
-                    )
-
-                else:
-
-                    st.info(
-                        "Normal text extraction used."
-                    )
-
-                if failed_pages:
-
-                    st.warning(
-                        f"Text extraction failed on page(s): "
-                        f"{failed_pages}"
-                    )
-
-                if st.button(
-                    f"🗑️ Remove {name}",
-                    key=f"remove_{name}"
-                ):
-
-                    remove_document(name)
-
-                    st.success(
-                        f"{name} removed."
-                    )
+                    st.session_state.seq_current = 0
+                    st.session_state.seq_answers = {}
+                    st.session_state.seq_sources = {}
+                    st.session_state.seq_completed = False
 
                     st.rerun()
 
-        st.divider()
-
-        if st.button("🗑️ Remove All Documents"):
-
-            clear_all_documents()
-
-            st.success("All documents removed.")
-
-            st.rerun()
-
-
-# --------------------------------------------------
-# AI ASSISTANT
-# --------------------------------------------------
+    else:
+        st.info("Your uploaded documents will appear here.")
+# 
+# =========================================================
+# AI ASSISTANT - SEQUENTIAL Q&A + ASK YOUR OWN QUESTION
+# =========================================================
 
 elif page == "💬 AI Assistant":
 
-    st.title("💬 Ask Your Documents")
+    st.subheader("💬 AI Document Assistant")
 
-    st.caption(
-        "Ask questions and receive AI-generated answers "
-        "grounded in your uploaded PDFs."
+    st.write(
+        "Answer predefined questions one at a time, "
+        "or ask your own questions about uploaded PDFs."
     )
 
     if not st.session_state.processed:
-
-        st.warning(
-            "Please upload and process documents from Dashboard."
-        )
+        st.warning("Please upload and process PDF documents first.")
 
     else:
 
-        st.success(
-            f"Ready to answer questions from "
-            f"{len(st.session_state.documents)} document(s)."
-        )
+        SEQUENTIAL_QUESTIONS = [
+            "What are my education qualifications, institutions and CGPAs?",
+            "What technical skills are mentioned in my resume?",
+            "List all my projects and their technologies.",
+            "What certifications and internships are mentioned?",
+            "What is my expected B.Tech graduation year?",
+            "Summarize the important information in the VJH 2026 Problem Statements PDF.",
+            "Which technologies from my resume match the VJH problem statements?",
+            "Identify any missing or unclear information."
+        ]
 
-        with st.expander("📚 Uploaded Documents"):
+        TOTAL_QUESTIONS = len(SEQUENTIAL_QUESTIONS)
 
-            for name, data in st.session_state.documents.items():
+        # Initialize additional question history
+        if "custom_qa_history" not in st.session_state:
+            st.session_state.custom_qa_history = []
 
-                st.write(
-                    f"📄 **{name}** — {data['pages']} pages"
-                )
+        # =================================================
+        # SECTION 1: SEQUENTIAL QUESTIONS
+        # =================================================
 
-                extraction = data.get(
-                    "extraction_status", {}
-                )
+        st.markdown("## 📋 Predefined Questions")
 
-                if extraction.get("ocr_used"):
+        if st.button("🔄 Start New Q&A Session"):
 
-                    st.caption(
-                        "OCR text extraction was used."
-                    )
-
-        if st.button("🧹 Clear Conversation"):
-
-            st.session_state.chat_history = []
+            st.session_state.seq_current = 0
+            st.session_state.seq_answers = {}
+            st.session_state.seq_sources = {}
+            st.session_state.seq_completed = False
 
             st.rerun()
 
-        for message in st.session_state.chat_history:
+        st.divider()
 
-            with st.chat_message("user"):
+        current = st.session_state.seq_current
+        completed_count = len(st.session_state.seq_answers)
 
-                st.write(message["question"])
-
-            with st.chat_message("assistant"):
-
-                st.markdown(message["answer"])
-
-                if message.get("sources"):
-
-                    with st.expander("📌 View Sources"):
-
-                        for source in message["sources"]:
-
-                            st.markdown(
-                                f"**{source['document']} — "
-                                f"Page {source['page']}**"
-                            )
-
-                            st.caption(
-                                "Retrieval similarity: "
-                                f"{source['similarity']:.3f}"
-                            )
-
-                            st.text(
-                                source["text"][:700]
-                            )
-
-        question = st.chat_input(
-            "Ask a question about your uploaded documents..."
+        st.markdown(
+            f"### Question {current + 1} of {TOTAL_QUESTIONS}"
         )
 
-        if question:
+        st.progress(completed_count / TOTAL_QUESTIONS)
 
-            with st.chat_message("user"):
+        st.caption(
+            f"{completed_count} of {TOTAL_QUESTIONS} questions completed"
+        )
 
-                st.write(question)
+        current_question = SEQUENTIAL_QUESTIONS[current]
 
-            with st.chat_message("assistant"):
+        st.markdown("### ❓ Your Question")
+        st.info(current_question)
 
-                with st.spinner(
-                    "Searching documents and generating answer..."
-                ):
+        # GENERATE SEQUENTIAL ANSWER
+        if current not in st.session_state.seq_answers:
 
-                    try:
+            if st.button(
+                "🤖 Generate Answer",
+                use_container_width=True,
+                key=f"generate_sequential_{current}"
+            ):
 
-                        answer, sources = answer_question(
-                            question
+                try:
+                    with st.spinner(
+                        "Searching uploaded PDFs and generating answer..."
+                    ):
+
+                        results = search_chunks(
+                            current_question,
+                            st.session_state.index,
+                            st.session_state.chunks,
+                            top_k=10
                         )
 
-                        st.markdown(answer)
-
-                        if sources:
-
-                            with st.expander("📌 View Sources"):
-
-                                for source in sources:
-
-                                    st.markdown(
-                                        f"**{source['document']} — "
-                                        f"Page {source['page']}**"
-                                    )
-
-                                    st.caption(
-                                        "Retrieval similarity: "
-                                        f"{source['similarity']:.3f}"
-                                    )
-
-                                    st.text(
-                                        source["text"][:700]
-                                    )
-
-                        st.session_state.chat_history.append({
-
-                            "question": question,
-
-                            "answer": answer,
-
-                            "sources": sources,
-
-                            "timestamp": datetime.now().strftime(
-                                "%d %b %Y, %I:%M %p"
-                            )
-                        })
-
-                    except Exception as error:
-
-                        st.error(
-                            f"Unable to generate answer: {error}"
+                        answer = generate_answer(
+                            current_question,
+                            results
                         )
 
+                    st.session_state.seq_answers[current] = {
+                        "question": current_question,
+                        "answer": answer
+                    }
 
-# --------------------------------------------------
-# FULL DOCUMENT ANALYSIS
-# --------------------------------------------------
+                    unique_sources = []
+                    seen_sources = set()
 
-elif page == "📑 Full Document Analysis":
+                    for result in results:
 
-    st.title("📑 Full Document Analysis")
+                        if isinstance(result, dict):
 
-    st.caption(
-        "Analyze every extracted page of a PDF in batches "
-        "instead of relying only on semantic top-k retrieval."
-    )
+                            document = result.get(
+                                "document",
+                                "Unknown document"
+                            )
 
-    if not st.session_state.documents:
+                            page_number = result.get("page", "N/A")
 
-        st.warning(
-            "Upload and process PDFs first."
-        )
+                            source_key = (
+                                document,
+                                str(page_number)
+                            )
 
-    else:
+                            if source_key not in seen_sources:
 
-        document_names = list(
-            st.session_state.documents.keys()
-        )
+                                seen_sources.add(source_key)
 
-        selected_document = st.selectbox(
-            "Select a PDF to analyze",
-            document_names
-        )
+                                unique_sources.append({
+                                    "document": document,
+                                    "page": page_number
+                                })
 
-        document_data = st.session_state.documents[
-            selected_document
-        ]
+                    st.session_state.seq_sources[current] = unique_sources
 
-        pages = document_data["page_data"]
+                    st.session_state.chat_history.append({
+                        "question": current_question,
+                        "answer": answer,
+                        "time": datetime.now().strftime(
+                            "%d-%m-%Y %I:%M %p"
+                        )
+                    })
 
-        st.info(
-            f"Selected: {selected_document} | "
-            f"Extracted pages: {len(pages)}"
-        )
+                    st.rerun()
 
-        extraction = document_data.get(
-            "extraction_status", {}
-        )
+                except Exception as e:
+                    st.error(f"Unable to generate answer: {e}")
 
-        if extraction.get("ocr_used"):
+        # DISPLAY SEQUENTIAL ANSWER
+        if current in st.session_state.seq_answers:
 
-            st.success(
-                "This document contains OCR-extracted text."
-            )
+            saved_answer = st.session_state.seq_answers[current]
 
-        if extraction.get("failed_pages"):
+            st.divider()
+            st.markdown("### 🧠 AI Answer")
+            st.markdown(saved_answer["answer"])
 
-            st.warning(
-                f"Some pages could not be extracted: "
-                f"{extraction['failed_pages']}"
-            )
+            st.markdown("### 📚 Source Documents")
 
-        st.warning(
-            "Full analysis sends extracted document text to Gemini. "
-            "Large PDFs may require several API requests."
-        )
+            sources = st.session_state.seq_sources.get(current, [])
 
-        if st.button(
-            "🔍 Analyze Entire Document",
-            type="primary",
-            use_container_width=True
-        ):
+            if sources:
 
-            try:
-
-                with st.spinner(
-                    "Analyzing all document pages with Gemini..."
-                ):
-
-                    results = analyze_document(
-                        selected_document,
-                        pages,
-                        batch_size=4
+                for source in sources:
+                    st.info(
+                        f"📄 {source['document']} | "
+                        f"Page {source['page']}"
                     )
 
-                st.session_state.full_analysis_results[
-                    selected_document
-                ] = results
-
-                st.session_state.analysis_errors.pop(
-                    selected_document, None
-                )
-
-                st.success(
-                    f"Full analysis completed! "
-                    f"{len(results)} batch(es) analyzed."
-                )
-
-            except Exception as error:
-
-                st.session_state.analysis_errors[
-                    selected_document
-                ] = str(error)
-
-                st.error(
-                    f"Analysis failed: {error}"
-                )
-
-        if selected_document in (
-            st.session_state.full_analysis_results
-        ):
+            else:
+                st.caption("No source references were returned.")
 
             st.divider()
 
-            st.subheader(
-                "📋 Full Analysis Results"
+            col1, col2 = st.columns(2)
+
+            with col1:
+
+                if current > 0:
+
+                    if st.button(
+                        "⬅️ Previous Question",
+                        use_container_width=True
+                    ):
+                        st.session_state.seq_current -= 1
+                        st.rerun()
+
+            with col2:
+
+                if current < TOTAL_QUESTIONS - 1:
+
+                    if st.button(
+                        "➡️ Next Question",
+                        use_container_width=True
+                    ):
+                        st.session_state.seq_current += 1
+                        st.rerun()
+
+                else:
+
+                    if st.button(
+                        "🏁 Finish All Questions",
+                        use_container_width=True
+                    ):
+                        st.session_state.seq_completed = True
+                        st.rerun()
+
+        else:
+
+            st.warning(
+                "Generate the answer to this question before proceeding."
             )
 
-            results = st.session_state.full_analysis_results[
-                selected_document
-            ]
+        # =================================================
+        # SECTION 2: FINAL REPORT
+        # =================================================
 
-            for result in results:
+        if st.session_state.seq_completed:
 
-                with st.expander(
-                    f"Batch {result['batch']} — "
-                    f"Pages {result['pages'][0]} to "
-                    f"{result['pages'][-1]}",
-                    expanded=True
-                ):
+            st.divider()
+            st.success("🎉 All 8 predefined questions completed!")
 
-                    st.markdown(
-                        result["result"]
+            st.markdown("## 📋 Final Q&A Report")
+
+            report_parts = []
+
+            for i in range(TOTAL_QUESTIONS):
+
+                if i in st.session_state.seq_answers:
+
+                    item = st.session_state.seq_answers[i]
+
+                    section = (
+                        f"QUESTION {i + 1}\n"
+                        f"{item['question']}\n\n"
+                        f"AI ANSWER\n"
+                        f"{item['answer']}\n\n"
+                        f"SOURCES\n"
                     )
 
-            combined_text = "\n\n".join(
+                    for source in st.session_state.seq_sources.get(i, []):
 
-                f"Batch {result['batch']}\n"
-                f"Pages: {result['pages']}\n\n"
-                f"{result['result']}"
+                        section += (
+                            f"- {source['document']} | "
+                            f"Page {source['page']}\n"
+                        )
 
-                for result in results
-            )
+                    report_parts.append(section)
+
+            final_report = "\n\n".join(report_parts)
 
             st.download_button(
-                "⬇️ Download Full Analysis",
-                data=combined_text,
-                file_name="DocuMind_Full_Document_Analysis.txt",
+                "⬇️ Download Complete Q&A Report",
+                data=final_report,
+                file_name="DocuMind_Sequential_QA_Report.txt",
                 mime="text/plain",
                 use_container_width=True
             )
 
-        elif selected_document in (
-            st.session_state.analysis_errors
-        ):
+            with st.expander("📋 View All Completed Questions"):
 
-            st.error(
-                st.session_state.analysis_errors[
-                    selected_document
+                for i in range(TOTAL_QUESTIONS):
+
+                    if i in st.session_state.seq_answers:
+
+                        st.markdown(
+                            f"**Question {i + 1}:** "
+                            f"{st.session_state.seq_answers[i]['question']}"
+                        )
+
+                        st.write(
+                            st.session_state.seq_answers[i]["answer"]
+                        )
+
+        # =================================================
+        # SECTION 3: ASK YOUR OWN QUESTION
+        # =================================================
+
+        st.divider()
+
+        st.markdown("## 💬 Ask Your Own Question")
+
+        st.write(
+            "Have another question that is not included above? "
+            "Ask anything related to your uploaded PDF documents."
+        )
+
+        with st.form("custom_question_form", clear_on_submit=True):
+
+            custom_question = st.text_area(
+                "✍️ Enter your question",
+                placeholder=(
+                    "Example: What programming languages are mentioned "
+                    "in my resume?\n"
+                    "Example: Explain the main objectives of the VJH PDF."
+                ),
+                height=100
+            )
+
+            custom_submit = st.form_submit_button(
+                "🤖 Generate My Answer",
+                use_container_width=True
+            )
+
+        if custom_submit:
+
+            if not custom_question.strip():
+
+                st.warning("Please enter a question first.")
+
+            else:
+
+                try:
+
+                    with st.spinner(
+                        "Searching your uploaded documents..."
+                    ):
+
+                        custom_results = search_chunks(
+                            custom_question.strip(),
+                            st.session_state.index,
+                            st.session_state.chunks,
+                            top_k=10
+                        )
+
+                        custom_answer = generate_answer(
+                            custom_question.strip(),
+                            custom_results
+                        )
+
+                    custom_sources = []
+                    seen_custom_sources = set()
+
+                    for result in custom_results:
+
+                        if isinstance(result, dict):
+
+                            document = result.get(
+                                "document",
+                                "Unknown document"
+                            )
+
+                            page_number = result.get("page", "N/A")
+
+                            source_key = (
+                                document,
+                                str(page_number)
+                            )
+
+                            if source_key not in seen_custom_sources:
+
+                                seen_custom_sources.add(source_key)
+
+                                custom_sources.append({
+                                    "document": document,
+                                    "page": page_number
+                                })
+
+                    new_custom_answer = {
+                        "question": custom_question.strip(),
+                        "answer": custom_answer,
+                        "sources": custom_sources,
+                        "time": datetime.now().strftime(
+                            "%d-%m-%Y %I:%M %p"
+                        )
+                    }
+
+                    st.session_state.custom_qa_history.append(
+                        new_custom_answer
+                    )
+
+                    st.session_state.chat_history.append({
+                        "question": custom_question.strip(),
+                        "answer": custom_answer,
+                        "time": new_custom_answer["time"]
+                    })
+
+                    st.rerun()
+
+                except Exception as e:
+
+                    st.error(
+                        f"Unable to answer your question: {e}"
+                    )
+
+        # DISPLAY CUSTOM QUESTION HISTORY
+
+        if st.session_state.custom_qa_history:
+
+            st.divider()
+
+            st.markdown("### 🧠 Your Additional Questions & Answers")
+
+            for i, item in enumerate(
+                reversed(st.session_state.custom_qa_history),
+                start=1
+            ):
+
+                with st.expander(
+                    f"Question {i}: {item['question']}"
+                ):
+
+                    st.markdown("**🧠 AI Answer**")
+                    st.markdown(item["answer"])
+
+                    st.markdown("**📚 Source Documents**")
+
+                    if item["sources"]:
+
+                        for source in item["sources"]:
+
+                            st.info(
+                                f"📄 {source['document']} | "
+                                f"Page {source['page']}"
+                            )
+
+                    else:
+
+                        st.caption(
+                            "No source references were returned."
+                        )
+
+                    st.caption(f"Asked on: {item['time']}")
+
+            custom_report = "\n\n".join(
+                [
+                    f"QUESTION: {item['question']}\n\n"
+                    f"ANSWER: {item['answer']}\n\n"
+                    f"SOURCES: "
+                    + ", ".join(
+                        f"{s['document']} - Page {s['page']}"
+                        for s in item["sources"]
+                    )
+                    for item in st.session_state.custom_qa_history
                 ]
             )
 
+            st.download_button(
+                "⬇️ Download Additional Q&A Report",
+                data=custom_report,
+                file_name="DocuMind_Additional_QA_Report.txt",
+                mime="text/plain",
+                use_container_width=True
+            )
 
-# --------------------------------------------------
-# CHAT HISTORY
-# --------------------------------------------------
+# =========================================================
+# DOCUMENT INTELLIGENCE
+# =========================================================
 
-elif page == "🕘 Chat History":
+elif page == "🧠 Document Intelligence":
 
-    st.title("🕘 Chat History")
+    st.subheader("🧠 Document Intelligence")
 
-    if not st.session_state.chat_history:
-
-        st.info(
-            "No questions have been asked yet."
-        )
+    if not st.session_state.documents:
+        st.warning("Upload PDF documents first.")
 
     else:
 
-        st.caption(
-            f"{len(st.session_state.chat_history)} "
-            "questions in this session."
+        document_names = list(st.session_state.documents.keys())
+
+        st.markdown("### 🏷️ Automatic Document Classification")
+
+        selected_document = st.selectbox(
+            "Select a document",
+            document_names,
+            key="classification_select"
         )
 
-        for number, message in enumerate(
+        if st.button("🔍 Classify Document", use_container_width=True):
+
+            try:
+                chunks = st.session_state.documents[selected_document]["chunks"]
+
+                with st.spinner("Classifying document..."):
+                    result = classify_document(selected_document, chunks)
+
+                st.session_state.classification_result = result
+                st.session_state.classification_name = selected_document
+
+                st.success("Classification completed!")
+
+            except Exception as e:
+                st.error(f"Classification failed: {e}")
+
+        if st.session_state.classification_result is not None:
+            st.markdown("### 📋 Classification Result")
+            st.write(st.session_state.classification_result)
+
+        st.divider()
+        st.markdown("### ⚖️ Compare Two Documents")
+
+        if len(document_names) < 2:
+            st.info("Upload at least two documents to compare them.")
+
+        else:
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                doc_a = st.selectbox(
+                    "First document",
+                    document_names,
+                    key="compare_doc_a"
+                )
+
+            with col2:
+                doc_b = st.selectbox(
+                    "Second document",
+                    [name for name in document_names if name != doc_a],
+                    key="compare_doc_b"
+                )
+
+            focus = st.text_input(
+                "Comparison focus (optional)",
+                placeholder="Example: Education, skills, dates..."
+            )
+
+            if st.button("⚖️ Compare Documents", use_container_width=True):
+
+                try:
+                    chunks_a = st.session_state.documents[doc_a]["chunks"]
+                    chunks_b = st.session_state.documents[doc_b]["chunks"]
+
+                    with st.spinner("Comparing documents..."):
+                        result = compare_documents(
+                            doc_a,
+                            chunks_a,
+                            doc_b,
+                            chunks_b,
+                            focus
+                        )
+
+                    st.session_state.comparison_result = result
+                    st.success("Comparison completed!")
+
+                except Exception as e:
+                    st.error(f"Comparison failed: {e}")
+
+            if st.session_state.comparison_result is not None:
+                st.markdown("### 📊 Comparison Result")
+                st.write(st.session_state.comparison_result)
+
+
+# =========================================================
+# FULL DOCUMENT ANALYSIS
+# =========================================================
+
+elif page == "📑 Full Document Analysis":
+
+    st.subheader("📑 Full Document Analysis")
+
+    if not st.session_state.documents:
+        st.warning("Upload PDF documents first.")
+
+    else:
+
+        document_names = list(st.session_state.documents.keys())
+
+        selected = st.selectbox(
+            "Select document for complete analysis",
+            document_names,
+            key="full_analysis_select"
+        )
+
+        if st.button("🧠 Analyze Full Document", use_container_width=True):
+
+            try:
+                page_data = st.session_state.documents[selected]["pages"]
+
+                with st.spinner("Analyzing the complete document..."):
+                    results = analyze_document(
+                        selected,
+                        page_data,
+                        batch_size=4
+                    )
+
+                st.session_state.full_analysis_results[selected] = results
+                st.success("Full document analysis completed!")
+
+            except Exception as e:
+                st.error(f"Analysis failed: {e}")
+
+        if selected in st.session_state.full_analysis_results:
+
+            results = st.session_state.full_analysis_results[selected]
+
+            st.markdown("### 📖 Analysis Report")
+            report_parts = []
+
+            for result in results:
+
+                batch_title = f"Batch {result.get('batch', '')}"
+
+                st.markdown(f"#### {batch_title}")
+                st.write(result.get("result", ""))
+
+                report_parts.append(
+                    f"{batch_title}\n{result.get('result', '')}"
+                )
+
+            complete_report = "\n\n".join(report_parts)
+
+            st.download_button(
+                "⬇️ Download Full Analysis",
+                data=complete_report,
+                file_name="DocuMind_Full_Analysis.txt",
+                mime="text/plain",
+                use_container_width=True
+            )
+
+
+# =========================================================
+# INFORMATION EXTRACTION
+# =========================================================
+
+elif page == "🔍 Information Extraction":
+
+    st.subheader("🔍 Advanced Information Extraction")
+
+    if not st.session_state.documents:
+        st.warning("Please upload PDF documents first.")
+
+    else:
+
+        document_names = list(st.session_state.documents.keys())
+
+        selected = st.selectbox(
+            "Select document",
+            document_names,
+            key="extraction_select"
+        )
+
+        if st.button("✨ Extract Information", use_container_width=True):
+
+            try:
+                chunks = st.session_state.documents[selected]["chunks"]
+
+                with st.spinner("Extracting structured information..."):
+                    result = extract_information(selected, chunks)
+
+                st.session_state.advanced_extraction_result = result
+                st.session_state.advanced_extraction_name = selected
+
+                st.success("Information extraction completed!")
+
+            except Exception as e:
+                st.error(f"Extraction failed: {e}")
+
+        if (
+            st.session_state.advanced_extraction_result is not None
+            and st.session_state.advanced_extraction_name == selected
+        ):
+
+            result = st.session_state.advanced_extraction_result
+
+            st.markdown("### 📋 Extracted Information")
+            st.write(result)
+
+            try:
+                excel_file = export_extraction_to_excel(result)
+
+                st.download_button(
+                    "⬇️ Download Excel Report",
+                    data=excel_file,
+                    file_name="DocuMind_Extracted_Information.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True
+                )
+
+            except Exception as e:
+                st.warning(f"Excel export unavailable: {e}")
+
+
+# =========================================================
+# RESUME ATS ANALYZER
+# =========================================================
+
+elif page == "📊 Resume ATS Analyzer":
+
+    st.subheader("📊 Resume Intelligence & ATS Analyzer")
+
+    st.write(
+        "Upload your resume and compare it with a job description "
+        "to identify matching skills and missing keywords."
+    )
+
+    resume_file = st.file_uploader(
+        "Upload your resume (PDF)",
+        type=["pdf"],
+        key="ats_resume"
+    )
+
+    job_description = st.text_area(
+        "Paste Job Description",
+        height=220,
+        placeholder="Paste the complete job description here..."
+    )
+
+    if st.button("🚀 Analyze Resume", use_container_width=True):
+
+        if resume_file is None:
+            st.warning("Please upload your resume.")
+
+        elif not job_description.strip():
+            st.warning("Please enter a job description.")
+
+        elif not os.getenv("GEMINI_API_KEY"):
+            st.error("GEMINI_API_KEY is missing from your .env file.")
+
+        else:
+
+            try:
+                import fitz
+                from google import genai
+
+                resume_bytes = resume_file.getvalue()
+
+                pdf = fitz.open(
+                    stream=resume_bytes,
+                    filetype="pdf"
+                )
+
+                resume_text = "\n".join(
+                    page.get_text() for page in pdf
+                )
+
+                pdf.close()
+
+                if not resume_text.strip():
+                    st.error("No readable text found in the resume.")
+
+                else:
+
+                    client = genai.Client(
+                        api_key=os.getenv("GEMINI_API_KEY")
+                    )
+
+                    prompt = f"""
+You are an expert ATS resume evaluator.
+
+Analyze the resume against the job description.
+
+RESUME:
+{resume_text[:25000]}
+
+JOB DESCRIPTION:
+{job_description[:15000]}
+
+Provide:
+
+1. Estimated ATS Match Score out of 100.
+2. Matching Skills.
+3. Missing Skills and Keywords.
+4. Education and Experience Match.
+5. Resume Strengths.
+6. Areas to Improve.
+7. Actionable Recommendations.
+8. A short overall assessment.
+
+Be accurate. Do not invent qualifications or experience.
+Clearly mention that the score is an estimate, not a real ATS result.
+"""
+
+                    with st.spinner("Analyzing resume..."):
+                        response = client.models.generate_content(
+                            model="gemini-2.5-flash",
+                            contents=prompt
+                        )
+
+                    st.session_state.ats_analysis_result = response.text
+                    st.session_state.ats_analysis_name = resume_file.name
+                    st.session_state.ats_analysis_jd = job_description
+
+                    st.success("Resume analysis completed!")
+
+            except Exception as e:
+                st.error(f"Resume analysis failed: {e}")
+
+    if st.session_state.ats_analysis_result:
+
+        st.markdown("### 📋 ATS Analysis Report")
+        st.markdown(st.session_state.ats_analysis_result)
+
+        st.download_button(
+            "⬇️ Download ATS Report",
+            data=st.session_state.ats_analysis_result,
+            file_name="DocuMind_ATS_Report.txt",
+            mime="text/plain",
+            use_container_width=True
+        )
+
+
+# =========================================================
+# MULTI-DOCUMENT COMPARISON
+# =========================================================
+
+elif page == "📚 Multi-Document Comparison":
+
+    st.subheader("📚 Multi-Document Intelligence Comparison")
+
+    if len(st.session_state.documents) < 2:
+        st.warning("Upload and process at least two PDF documents first.")
+
+    else:
+
+        document_names = list(st.session_state.documents.keys())
+
+        st.write("Compare multiple documents using AI.")
+
+        selected_docs = st.multiselect(
+            "Select documents to compare",
+            document_names,
+            default=document_names[:2]
+        )
+
+        if st.button("🧠 Generate Comparison Report", use_container_width=True):
+
+            if len(selected_docs) < 2:
+                st.warning("Select at least two documents.")
+
+            elif not os.getenv("GEMINI_API_KEY"):
+                st.error("GEMINI_API_KEY is missing.")
+
+            else:
+
+                try:
+                    from google import genai
+
+                    client = genai.Client(
+                        api_key=os.getenv("GEMINI_API_KEY")
+                    )
+
+                    document_content = ""
+
+                    for name in selected_docs:
+
+                        chunks = st.session_state.documents[name]["chunks"]
+
+                        text_content = "\n".join(
+                            str(chunk.get("text", chunk))
+                            if isinstance(chunk, dict)
+                            else str(chunk)
+                            for chunk in chunks
+                        )
+
+                        document_content += f"""
+
+DOCUMENT NAME: {name}
+
+CONTENT:
+{text_content[:12000]}
+
+"""
+
+                    prompt = f"""
+You are an expert multi-document research assistant.
+
+Analyze and compare these documents:
+
+{document_content}
+
+Prepare a structured report with:
+
+1. Executive Summary
+2. Individual Document Summaries
+3. Common Information
+4. Key Differences
+5. Contradictions or Inconsistencies
+6. Important Dates and Timeline
+7. Important Facts and Findings
+8. Missing Information
+9. Overall Conclusion
+
+Use only information present in the documents.
+Do not invent facts. Mention when information is unavailable.
+Clearly identify the document names supporting your findings.
+"""
+
+                    with st.spinner("Generating multi-document report..."):
+                        response = client.models.generate_content(
+                            model="gemini-2.5-flash",
+                            contents=prompt
+                        )
+
+                    report = response.text
+
+                    st.session_state.multi_document_report = report
+
+                    save_user_report(
+                        user["id"],
+                        selected_docs,
+                        report
+                    )
+
+                    st.success("Comparison report generated and saved!")
+
+                except Exception as e:
+                    st.error(f"Comparison failed: {e}")
+
+        if st.session_state.multi_document_report:
+
+            st.markdown("### 📊 Multi-Document Analysis Report")
+            st.markdown(st.session_state.multi_document_report)
+
+            st.download_button(
+                "⬇️ Download Comparison Report",
+                data=st.session_state.multi_document_report,
+                file_name="DocuMind_Multi_Document_Report.txt",
+                mime="text/plain",
+                use_container_width=True
+            )
+
+
+# =========================================================
+# SAVED REPORT HISTORY
+# =========================================================
+
+elif page == "🕘 Saved Report History":
+
+    st.subheader("🕘 Saved Comparison History")
+
+    reports = load_user_reports(user["id"])
+
+    if reports:
+
+        st.success(f"Total saved reports: {len(reports)}")
+
+        for report_id, documents, report_text, created_at in reports:
+
+            with st.expander(f"📑 {documents} | {created_at}"):
+
+                st.markdown(report_text)
+
+                st.download_button(
+                    "⬇️ Download This Report",
+                    data=report_text,
+                    file_name=f"DocuMind_Report_{report_id}.txt",
+                    mime="text/plain",
+                    key=f"download_history_{report_id}"
+                )
+
+    else:
+        st.info("No saved comparison reports yet.")
+
+
+# =========================================================
+# CHAT HISTORY
+# =========================================================
+
+elif page == "💬 Chat History":
+
+    st.subheader("💬 Chat History")
+
+    if st.session_state.chat_history:
+
+        for i, chat in enumerate(
             reversed(st.session_state.chat_history),
             start=1
         ):
 
-            with st.expander(
-                f"Q{number}: {message['question']}"
-            ):
+            with st.expander(f"Question {i} | {chat['time']}"):
 
-                st.caption(
-                    message["timestamp"]
-                )
+                st.markdown("**Question:**")
+                st.write(chat["question"])
 
-                st.markdown("### Answer")
+                st.markdown("**AI Answer:**")
+                st.write(chat["answer"])
 
-                st.markdown(
-                    message["answer"]
-                )
+        if st.button("🗑️ Clear Chat History"):
+            st.session_state.chat_history = []
+            st.rerun()
 
-                if message.get("sources"):
-
-                    st.markdown("### Sources")
-
-                    for source in message["sources"]:
-
-                        st.write(
-                            f"📄 {source['document']} "
-                            f"— Page {source['page']}"
-                        )
+    else:
+        st.info("No questions asked yet.")
 
 
-# --------------------------------------------------
+# =========================================================
 # ABOUT PROJECT
-# --------------------------------------------------
+# =========================================================
 
 elif page == "ℹ️ About Project":
 
-    st.title("ℹ️ About DocuMind AI")
+    st.subheader("ℹ️ About DocuMind AI")
 
     st.markdown("""
-### Your Intelligent Multi-Document Research Assistant
+    ## 📚 DocuMind AI
 
-DocuMind AI is an AI-powered PDF research application
-built using Retrieval-Augmented Generation.
+    **Your Intelligent Multi-Document Research Assistant**
 
-### ✨ Features
+    DocuMind AI is an AI-powered application designed to simplify
+    document understanding, information extraction, and research.
 
-- Multiple PDF uploads
-- Normal PDF text extraction
-- Automatic scanned PDF OCR
-- OCR extraction status and failed-page reporting
-- Intelligent text chunking
-- Semantic search using embeddings
-- FAISS vector database
-- Gemini-powered question answering
-- Multi-document question answering
-- Source document and page references
-- Full document analysis in batches
-- Chat history and document management
-- Downloadable analysis results
+    ### 🚀 Key Features
 
-### 🛠️ Technology Stack
+    - 📄 Multiple PDF Upload and Management
+    - 💬 Sequential AI Question Answering
+    - 🧠 Automatic Document Classification
+    - ⚖️ Document Comparison
+    - 📑 Full Document Analysis
+    - 🔍 Advanced Information Extraction
+    - 📊 Resume ATS Analysis
+    - 📚 Multi-Document Intelligence
+    - 🕘 Saved Report History
+    - 🔐 User Login and Registration
 
-| Component | Technology |
-|---|---|
-| Frontend | Streamlit |
-| Programming | Python |
-| PDF Processing | PyMuPDF |
-| OCR Engine | Tesseract OCR |
-| OCR Integration | Pytesseract |
-| Image Processing | Pillow |
-| Embeddings | Sentence Transformers |
-| Vector Search | FAISS |
-| Generative AI | Google Gemini |
-| Environment | Python dotenv |
+    ### 🛠️ Technologies Used
 
-### 🔄 RAG Workflow
+    - Python
+    - Streamlit
+    - Google Gemini API
+    - FAISS
+    - Sentence Transformers
+    - PyMuPDF
+    - SQLite
+    - Pandas
+    - Excel
 
-1. Upload PDF documents.
-2. Detect selectable text or scanned pages.
-3. Extract text using PyMuPDF or OCR.
-4. Split extracted text into chunks.
-5. Generate vector embeddings.
-6. Store vectors in FAISS.
-7. Retrieve relevant document chunks.
-8. Send retrieved context to Gemini.
-9. Generate grounded answers with source references.
+    ### 🎯 Project Objective
 
-### 🎯 Project Objective
+    To build an intelligent document assistant that helps users
+    understand, analyze, compare, and extract useful information
+    from multiple documents using AI.
 
-Make information retrieval from multiple PDF documents
-faster, easier and more reliable using Generative AI.
-""")
+    **Developed as an AI-based academic and portfolio project.**
+    """)
+
+    st.divider()
+    st.caption("© 2026 DocuMind AI | AI-Powered Document Research Assistant")
 
 
-# --------------------------------------------------
+# =========================================================
 # FOOTER
-# --------------------------------------------------
+# =========================================================
 
 st.divider()
 
 st.markdown(
-    """
-    <div style="text-align:center;color:#64748b;">
-        📚 <b>DocuMind AI</b> |
-        Intelligent Multi-Document Research Assistant
-        <br>
-        Built with Python, Streamlit, FAISS and Google Gemini
-    </div>
-    """,
+    "<center>📚 <b>DocuMind AI</b> | Intelligent Document Research Assistant</center>",
     unsafe_allow_html=True
 )
