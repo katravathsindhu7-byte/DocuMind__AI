@@ -1,86 +1,49 @@
 ﻿# 📚 DocuMind AI
 ### Intelligent Multi-Document Research Assistant
 
-DocuMind AI is an AI-powered document research assistant that helps users upload, search, analyze, compare, and extract information from PDF documents using Retrieval-Augmented Generation (RAG) and Google Gemini.
+**DocuMind AI** is an AI-powered document research assistant that helps users upload, understand, analyze, compare and extract information from multiple PDF documents using Generative AI and Retrieval-Augmented Generation (RAG).
 
-## 🚀 Features
+<p align="center">
 
-### 📄 1. Document Management
-- Upload and manage multiple PDF documents.
-- Extract document text.
-- Split extracted content into searchable chunks.
-- Build a semantic search index.
+[🚀 Live Demo](https://documindai-jneetaw3eeequbomgb5pmb.streamlit.app/) · [📂 GitHub Repository](https://github.com/katravathsindhu7-byte/DocuMind__AI)
 
-### 💬 2. AI Assistant
-- Ask questions about uploaded documents.
-- Sequential question-and-answer workflow.
-- Custom questions with document-grounded responses.
-- Retrieve relevant document content for answers.
+</p>
 
-### 🧠 3. Document Intelligence
-- AI-powered document classification.
-- Compare selected documents.
+---
 
-### 📑 4. Full Document Analysis
-- Generate detailed document summaries.
-- Analyze complete documents using AI.
+## 🚀 Live Application
 
-### 🔍 5. Information Extraction
-- Extract structured information from PDFs.
-- Display extracted information.
-- Export extraction results to Excel.
+**Try DocuMind AI:**  
+https://documindai-jneetaw3eeequbomgb5pmb.streamlit.app/
 
-### 📊 6. Resume ATS Analyzer
-- Analyze resumes against job descriptions.
-- Generate AI-powered resume evaluation.
+## ✨ Key Features
 
-### 📚 7. Multi-Document Comparison
-- Compare information across multiple documents.
-- Generate consolidated AI analysis.
-
-### 🕘 8. Saved Report History
-- Access previously saved analysis reports.
-
-### 💬 9. Chat History
-- Review previous AI conversations.
-
-### 📊 10. Analytics Dashboard
-- View document and workspace statistics.
-
-### ℹ️ 11. About Project
-- Explore project information and technology details.
+- **AI Assistant:** Ask questions about uploaded documents and receive AI-generated answers.
+- **Document Intelligence:** Analyze and compare multiple documents.
+- **Full Document Analysis:** Generate structured summaries and detailed document insights.
+- **Information Extraction:** Extract important details, dates, numbers and entities from PDFs.
+- **Resume ATS Analyzer:** Evaluate resumes against job descriptions and identify skill gaps.
+- **Multi-Document Comparison:** Identify similarities, differences, missing information and inconsistencies.
+- **Saved Report History:** Access previously generated comparison reports.
+- **Chat History:** Review previously asked questions and AI responses.
+- **Dashboard:** View application activity and workspace information.
 
 ## 🛠️ Technology Stack
 
-| Technology | Purpose |
+| Category | Technologies |
 |---|---|
-| Python | Application development |
-| Streamlit | Interactive web interface |
-| Google Gemini API | Generative AI |
-| Sentence Transformers | Text embeddings |
-| FAISS | Vector similarity search |
-| PyMuPDF | PDF text extraction |
-| SQLite | User authentication and report storage |
-| Pandas | Data processing |
-| Plotly | Interactive visualizations |
-| OpenPyXL | Excel report export |
+| Programming Language | Python |
+| Frontend | Streamlit |
+| Generative AI | Google Gemini API |
+| RAG | Retrieval-Augmented Generation |
+| Vector Search | FAISS |
+| Embeddings | Sentence Transformers |
+| PDF Processing | PyMuPDF |
+| Database | SQLite |
+| Data Processing | Pandas |
+| Visualization | Plotly |
 
-## 🧠 RAG Architecture
-
-![DocuMind RAG Architecture](screenshots/DocuMind_RAG_Architecture.png)
-
-### Workflow
-
-1. Upload PDF documents.
-2. Extract text from PDFs.
-3. Divide text into smaller chunks.
-4. Generate semantic embeddings.
-5. Store and index embeddings using FAISS.
-6. Retrieve relevant document chunks for a question.
-7. Send retrieved context to Google Gemini.
-8. Generate document-grounded answers.
-
-## 📸 Application Screenshots
+## 🖥️ Application Screenshots
 
 ### AI Assistant
 ![AI Assistant](screenshots/Assistant_AI.png)
@@ -88,19 +51,27 @@ DocuMind AI is an AI-powered document research assistant that helps users upload
 ### Document Upload
 ![Document Upload](screenshots/Document_upload.png)
 
-### Multiple Document Upload
-![Multiple Document Upload](screenshots/documents_uploading.png)
+### Documents Uploading
+![Documents Uploading](screenshots/documents_uploading.png)
 
 ### Full Document Analysis
 ![Full Document Analysis](screenshots/Full_Document_Analysis.png)
 
-### Detailed Analysis Results
-![Analysis Results](screenshots/full_doc_analysis.png)
+### RAG Architecture
+![RAG Architecture](screenshots/DocuMind_RAG_Architecture.png)
 
-### Dashboard
-![Dashboard](screenshots/Screenshot%202026-12-22%20183627.png)
+## 🧪 Sample Demo Documents
 
-## ⚙️ Installation and Setup
+The repository includes fictional PDF documents for testing:
+
+- Academic results sample – Aarav Sharma
+- Academic results sample – Riya Verma
+- Dummy ATS resume
+- Additional demo document
+
+**Disclaimer:** All sample academic records and resumes are fictional demonstration data. They are not official academic records or real personal documents.
+
+## ⚙️ Run Locally
 
 ### 1. Clone the repository
 
@@ -129,15 +100,15 @@ Windows PowerShell:
 pip install -r requirements.txt
 ```
 
-### 5. Configure environment variables
+### 5. Configure Gemini API key
 
-Create a `.env` file in the project root:
+Create a `.env` file in the project directory:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key
 ```
 
-Never upload your `.env` file or expose your API key.
+Keep your API key private. Never upload your `.env` file to GitHub.
 
 ### 6. Run the application
 
@@ -145,48 +116,28 @@ Never upload your `.env` file or expose your API key.
 streamlit run app.py
 ```
 
-Open the local URL displayed in your terminal.
+## 🧠 How It Works
 
-## 📁 Project Structure
-
-```text
-DocuMind__AI/
-│
-├── app.py
-├── requirements.txt
-├── .env.example
-├── .gitignore
-├── README.md
-│
-├── src/
-│   ├── advanced_extraction.py
-│   ├── document_analyzer.py
-│   ├── document_intelligence.py
-│   ├── embeddings.py
-│   ├── pdf_processor.py
-│   ├── rag_pipeline.py
-│   └── text_chunker.py
-│
-└── screenshots/
-    ├── Assistant_AI.png
-    ├── Document_upload.png
-    ├── DocuMind_RAG_Architecture.png
-    └── ...
-```
+1. Upload one or more PDF documents.
+2. Extract and process document text.
+3. Generate embeddings for document content.
+4. Store and retrieve relevant information using FAISS.
+5. Send relevant context to Google Gemini.
+6. Generate AI-powered answers, summaries, comparisons and reports.
+7. Review saved reports and chat history.
 
 ## 🎯 Project Objective
 
-To simplify document research by bringing PDF processing, semantic search, retrieval-augmented generation, document intelligence, information extraction, and AI-powered analysis into one application.
+The objective of DocuMind AI is to simplify document research and information retrieval through Generative AI, semantic search and intelligent document processing.
 
-## 👩‍💻 Developer
+## 👩‍💻 Developed By
 
-**K. Sindhu**
-
+**K. Sindhu**  
 B.Tech – Computer and Data Science Engineering  
 VNR VJIET, Hyderabad
 
-GitHub: [katravathsindhu7-byte](https://github.com/katravathsindhu7-byte)
+[GitHub Profile](https://github.com/katravathsindhu7-byte)
 
 ---
 
-⭐ If you find this project interesting, consider giving the repository a star!
+⭐ If you find this project useful, consider giving the repository a star!
